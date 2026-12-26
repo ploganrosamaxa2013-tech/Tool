@@ -1,0 +1,147 @@
+<roblox version="4">
+  <Item class="Tool" referent="RBX0">
+    <Properties>
+      <bool name="CanBeDropped">false</bool>
+      <bool name="Enabled">true</bool>
+      <string name="Name">Combat</string>
+      <bool name="RequiresHandle">false</bool>
+      <bool name="ManualActivationOnly">false</bool>
+      <token name="ToolTip">Equip and tap to punch</token>
+    </Properties>
+    <Item class="LocalScript" referent="RBX1">
+      <Properties>
+        <bool name="Disabled">false</bool>
+        <string name="Name">CombatClient</string>
+        <ProtectedString name="Source"><![CDATA[
+-- Combat Tool: procedural arm-only idle + punch.
+-- Place this Tool in StarterPack (already done in this file).
+
+local Tool = script.Parent
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local character
+local humanoid
+local rightShoulder
+local leftShoulder
+local renderConnection
+
+local equipped = false
+local attacking = false
+local attackStarted = 0
+
+local ATTACK_DURATION = 0.32
+local ATTACK_COOLDOWN = 0.55
+local lastAttack = 0
+
+local baseRight
+local baseLeft
+
+local function findShoulders(char)
+    -- R6: shoulders are in Torso. R15: shoulders are in UpperTorso.
+    local right = char:FindFirstChild("RightShoulder", true)
+    local left = char:FindFirstChild("LeftShoulder", true)
+
+    if right and right:IsA("Motor6D") and left and left:IsA("Motor6D") then
+        return right, left
+    end
+    return nil, nil
+end
+
+local function smoothstep(x)
+    return x * x * (3 - 2 * x)
+end
+
+local function onRenderStep()
+    if not equipped or not character or not humanoid then
+        return
+    end
+
+    if not rightShoulder or not leftShoulder then
+        return
+    end
+
+    local now = os.clock()
+    local idleWave = math.sin(now * 3.2) * 0.035
+
+    -- Relaxed guard pose, affecting only the arms.
+    local idleRight = CFrame.Angles(math.rad(-48) + idleWave, 0, math.rad(12))
+    local idleLeft  = CFrame.Angles(math.rad(-48) - idleWave, 0, math.rad(-12))
+
+    if attacking then
+        local t = math.clamp((now - attackStarted) / ATTACK_DURATION, 0, 1)
+        local windup = smoothstep(math.clamp(t / 0.28, 0, 1))
+        local strike = smoothstep(math.clamp((t - 0.28) / 0.25, 0, 1))
+        local recover = smoothstep(math.clamp((t - 0.53) / 0.47, 0, 1))
+
+        -- Right fist pulls back, punches forward, then returns to guard.
+        local punchPose = CFrame.Angles(
+            math.rad(-105) * (1 - recover) + math.rad(18) * (1 - strike) * windup,
+            math.rad(8) * (1 - recover),
+            math.rad(8) * (1 - recover)
+        )
+        local blend = math.clamp(1 - recover, 0, 1)
+        rightShoulder.Transform = idleRight:Lerp(punchPose, blend)
+        leftShoulder.Transform = idleLeft:Lerp(CFrame.Angles(math.rad(-62), 0, math.rad(-18)), blend * 0.35)
+
+        if t >= 1 then
+            attacking = false
+        end
+    else
+        rightShoulder.Transform = idleRight
+        leftShoulder.Transform = idleLeft
+    end
+end
+
+local function startAnimation()
+    character = player.Character or player.CharacterAdded:Wait()
+    humanoid = character:WaitForChild("Humanoid", 5)
+    if not humanoid then return end
+
+    rightShoulder, leftShoulder = findShoulders(character)
+    if not rightShoulder or not leftShoulder then
+        warn("Combat: shoulder joints were not found. Use a standard R6 or R15 character.")
+        return
+    end
+
+    equipped = true
+    if renderConnection then renderConnection:Disconnect() end
+    renderConnection = RunService.RenderStepped:Connect(onRenderStep)
+end
+
+local function stopAnimation()
+    equipped = false
+    attacking = false
+
+    if renderConnection then
+        renderConnection:Disconnect()
+        renderConnection = nil
+    end
+
+    if rightShoulder then rightShoulder.Transform = CFrame.new() end
+    if leftShoulder then leftShoulder.Transform = CFrame.new() end
+
+    rightShoulder = nil
+    leftShoulder = nil
+end
+
+Tool.Equipped:Connect(startAnimation)
+Tool.Unequipped:Connect(stopAnimation)
+
+Tool.Activated:Connect(function()
+    if not equipped or attacking then return end
+    local now = os.clock()
+    if now - lastAttack < ATTACK_COOLDOWN then return end
+
+    lastAttack = now
+    attackStarted = now
+    attacking = true
+end)
+
+player.CharacterRemoving:Connect(stopAnimation)
+        ]]></ProtectedString>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>
